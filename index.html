@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knock Finder</title>
+<style>
+:root{
+  --bg:#f6f5f1; --card:#ffffff; --ink:#1d1d1b; --muted:#6b6a65; --line:#e3e1da;
+  --hollow:#8fa3b8; --maybe:#e0a43a; --stud:#c8553d; --accent:#2f6f5e;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#161614; --card:#21211e; --ink:#eeece6; --muted:#9c9a93; --line:#34332f;
+         --hollow:#5f7489; --accent:#5fb39a; }
+}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:560px;margin:0 auto;padding:16px 16px 48px}
+h1{font-size:22px;margin:4px 0 2px}
+.sub{color:var(--muted);font-size:14px;margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.steps{display:flex;gap:6px;margin-bottom:12px}
+.step{flex:1;text-align:center;font-size:13px;padding:8px 4px;border-radius:10px;border:1px solid var(--line);color:var(--muted);background:var(--card)}
+.step.on{border-color:var(--accent);color:var(--ink);font-weight:600}
+.step.done{color:var(--accent)}
+button{font:inherit;border:0;border-radius:10px;padding:11px 15px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.verdict{font-size:36px;font-weight:700;margin:2px 0;transition:transform .12s}
+.verdict.pop{transform:scale(1.08)}
+.muted{color:var(--muted);font-size:14px}
+.hint{font-size:13px;color:var(--muted)}
+.dots{display:flex;gap:8px;margin:12px 0}
+.dot{width:16px;height:16px;border-radius:50%;border:2px solid var(--line)}
+.dot.f{background:var(--hollow);border-color:var(--hollow)}
+.meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px}
+.meter>div{height:100%;width:0;background:var(--accent)}
+canvas{display:block}
+#env{width:100%}
+.strip{overflow-x:auto;margin:8px 0}
+details summary{cursor:pointer;color:var(--muted);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin-top:10px}
+td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right;font-weight:500}
+td:first-child,th:first-child{text-align:left}
+input[type=range]{width:100%}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Knock Finder</h1>
+  <p class="sub">Teach it what hollow sounds like, then knock along the wall. Prototype: confirm with a magnet or a test nail before drilling.</p>
+
+  <div class="steps">
+    <div class="step" id="s1">1 · Mic</div>
+    <div class="step" id="s2">2 · Calibrate</div>
+    <div class="step" id="s3">3 · Find</div>
+  </div>
+
+  <section class="card" id="micCard">
+    <p style="margin-top:0">Listens through your microphone with the phone's audio processing turned off. Nothing is uploaded; it all runs on this device.</p>
+    <button id="startBtn">Start microphone</button>
+    <p class="hint" id="micMsg"></p>
+  </section>
+
+  <section class="card hidden" id="calCard">
+    <strong>Calibrate on a hollow spot</strong>
+    <p class="hint">Pick a spot that's clearly between studs (mid-wall, away from outlets, corners and windows). Knock there <span id="calN"></span> times, about a second apart, same knuckle, same force.</p>
+    <div class="dots" id="dots"></div>
+    <button class="ghost" id="calReset">Restart calibration</button>
+  </section>
+
+  <section class="card hidden" id="detCard">
+    <div class="muted" id="knockLabel">Knock along the wall</div>
+    <div class="verdict" id="verdict">—</div>
+    <div class="muted" id="scoreTxt">Solid score: how far a knock is from your hollow sound (≥ 2 = likely stud)</div>
+    <canvas id="env" height="140" style="margin-top:10px"></canvas>
+    <p class="hint">Grey: your hollow calibration. Colour: last knock. Studs die off faster.</p>
+  </section>
+
+  <section class="card hidden" id="sweepCard">
+    <strong>Sweep</strong>
+    <p class="hint">Mark a pencil tick every inch and knock each one in order. A stud shows up as a run of 1–3 tall bars, repeating every 16" or 24".</p>
+    <div class="strip" id="strip"><canvas id="sweep" height="170"></canvas></div>
+    <div class="row">
+      <button class="ghost" id="undoBtn">Undo last</button>
+      <button class="ghost" id="clearBtn">Clear sweep</button>
+      <button class="ghost" id="recalBtn">Recalibrate</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="lvlCard">
+    <span class="muted">Input level</span>
+    <div class="meter"><div id="lvl"></div></div>
+    <details style="margin-top:12px">
+      <summary>Settings &amp; data</summary>
+      <p style="margin:12px 0 0"><label for="sens">Knock trigger: <span id="sensV"></span>× noise floor</label></p>
+      <input type="range" id="sens" min="4" max="40" step="1" value="10">
+      <p class="hint">Raise it if background noise triggers knocks; lower it if real knocks are missed.</p>
+      <table id="feat"></table>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="copyBtn">Copy data (JSON)</button></div>
+      <p class="hint" id="copyMsg"></p>
+    </details>
+  </section>
+</main>
+
+<!-- ===== Core analysis (no DOM; testable in Node) ===== -->
+<script id="core">
+const FEATURES = [
+  { key: 'decayMs',  label: 'Decay to −20 dB (ms)',    dir: -1, fmt: v => v.toFixed(1) },
+  { key: 'tail',     label: 'Tail / attack energy (log)', dir: -1, fmt: v => v.toFixed(2) },
+  { key: 'centroid', label: 'Spectral centroid (Hz)',  dir: +1, fmt: v => v.toFixed(0) },
+  { key: 'low',      label: 'Share 80–400 Hz',         dir: -1, fmt: v => v.toFixed(3) },
+];
+const CAL_N = 8;
+
+// In-place radix-2 FFT
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang), half = len >> 1;
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < half; k++) {
+        const a = i + k, b = a + half;
+        const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+
+// w: samples starting a little before the knock; sr: sample rate
+function extractFeatures(w, sr) {
+  // 1. Peak of the impact (search first 40 ms)
+  const search = Math.min(w.length, Math.floor(0.04 * sr));
+  let p = 0, pv = 0;
+  for (let i = 0; i < search; i++) { const a = Math.abs(w[i]); if (a > pv) { pv = a; p = i; } }
+
+  // 2. Envelope in 1 ms frames from the peak, in dB relative to its max
+  const fr = Math.max(1, Math.round(sr / 1000));
+  const env = [];
+  for (let s = p; s + fr <= w.length; s += fr) {
+    let e = 0; for (let i = s; i < s + fr; i++) e += w[i] * w[i];
+    env.push(Math.sqrt(e / fr));
+  }
+  const emax = Math.max(1e-9, ...env.slice(0, 5));
+  const envDb = env.map(v => 20 * Math.log10(Math.max(v, 1e-9) / emax));
+  let decayMs = envDb.length;
+  for (let i = 0; i < envDb.length; i++) if (envDb[i] < -20) { decayMs = i; break; }
+
+  // 3. Tail energy (20–150 ms after peak) relative to attack (0–20 ms)
+  const sum = (a, b) => { let e = 0; for (let i = Math.max(0, a); i < Math.min(w.length, b); i++) e += w[i] * w[i]; return e; };
+  const ms = sr / 1000;
+  const tail = Math.log10((sum(p + 20 * ms, p + 150 * ms) + 1e-12) / (sum(p, p + 20 * ms) + 1e-12));
+
+  // 4. Spectrum of the first ~43 ms
+  let N = 1; while (N < 0.04 * sr) N <<= 1;
+  const re = new Float64Array(N), im = new Float64Array(N);
+  const st = Math.max(0, p - Math.round(0.0007 * sr));
+  for (let i = 0; i < N && st + i < w.length; i++) re[i] = w[st + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)));
+  fft(re, im);
+  let num = 0, den = 0, lowE = 0, bandE = 0;
+  for (let k = 1; k < N / 2; k++) {
+    const f = k * sr / N, P = re[k] * re[k] + im[k] * im[k];
+    if (f >= 60 && f <= 8000) { num += f * P; den += P; }
+    if (f >= 80 && f <= 5000) { bandE += P; if (f <= 400) lowE += P; }
+  }
+  return {
+    decayMs, tail,
+    centroid: den > 0 ? num / den : 0,
+    low: bandE > 0 ? lowE / bandE : 0,
+    peak: pv,
+    env: envDb.slice(0, 150),
+  };
+}
+
+// Mean / spread of the hollow calibration knocks
+function calStats(list) {
+  const out = {};
+  for (const f of FEATURES) {
+    const v = list.map(k => k[f.key]);
+    const m = v.reduce((a, b) => a + b, 0) / v.length;
+    const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, v.length - 1));
+    out[f.key] = { m, sd: Math.max(sd, Math.abs(m) * 0.05, 1e-6) };
+  }
+  const L = Math.min(...list.map(k => k.env.length));
+  out.env = Array.from({ length: L }, (_, i) => list.reduce((a, k) => a + k.env[i], 0) / list.length);
+  return out;
+}
+
+// Average signed z-score: positive = "more solid than your hollow knocks"
+function solidScore(feat, cal) {
+  let s = 0;
+  for (const f of FEATURES) s += f.dir * (feat[f.key] - cal[f.key].m) / cal[f.key].sd;
+  return s / FEATURES.length;
+}
+function verdictFor(score) { return score >= 2 ? 'stud' : score >= 1 ? 'maybe' : 'hollow'; }
+
+if (typeof module !== 'undefined') module.exports = { FEATURES, extractFeatures, calStats, solidScore, verdictFor };
+</script>
+
+<!-- ===== Audio capture + UI ===== -->
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const LABEL = { stud: 'Likely stud', maybe: 'Maybe', hollow: 'Hollow' };
+  const COLOR = { stud: '--stud', maybe: '--maybe', hollow: '--hollow' };
+
+  let mode = 'mic', calKnocks = [], cal = null, sweep = [], lastFeat = null;
+  let ctx, sr, ring, ringSize, total = 0, floor = 0.002, lastTrig = -1e12, pending = null, level = 0;
+  let sens = 10;
+  const PRE = 0.01, POST = 0.2, REFRACT = 0.35;
+
+  $('calN').textContent = CAL_N;
+
+  // ---------- mode / layout ----------
+  function setMode(m) {
+    mode = m;
+    const order = ['mic', 'cal', 'det'];
+    ['s1', 's2', 's3'].forEach((id, i) => {
+      const idx = order.indexOf(m);
+      $(id).className = 'step' + (i === idx ? ' on' : i < idx ? ' done' : '');
+    });
+    $('micCard').classList.toggle('hidden', m !== 'mic');
+    $('calCard').classList.toggle('hidden', m !== 'cal');
+    $('detCard').classList.toggle('hidden', m === 'mic');
+    $('sweepCard').classList.toggle('hidden', m !== 'det');
+    $('lvlCard').classList.toggle('hidden', m === 'mic');
+    if (m === 'cal') { $('verdict').textContent = '—'; $('verdict').style.color = ''; $('knockLabel').textContent = 'Calibrating…'; }
+    if (m === 'det') { $('knockLabel').textContent = 'Knock along the wall'; drawSweep(); }
+    renderDots();
+  }
+
+  function renderDots() {
+    $('dots').innerHTML = Array.from({ length: CAL_N }, (_, i) => `<div class="dot${i < calKnocks.length ? ' f' : ''}"></div>`).join('');
+  }
+
+  // ---------- audio ----------
+  $('startBtn').onclick = async () => {
+    const msg = $('micMsg');
+    if (!window.isSecureContext) { msg.textContent = 'The microphone needs HTTPS. GitHub Pages or localhost both work.'; return; }
+    if (!navigator.mediaDevices?.getUserMedia) { msg.textContent = 'This browser does not allow microphone access.'; return; }
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)(); // create inside the tap (iOS)
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
+      });
+      await ctx.resume();
+      sr = ctx.sampleRate;
+      ringSize = Math.ceil(sr * 1.5);
+      ring = new Float32Array(ringSize);
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(1024, 1, 1);
+      proc.onaudioprocess = e => handle(e.inputBuffer.getChannelData(0));
+      const mute = ctx.createGain(); mute.gain.value = 0;
+      src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+      window._keep = { src, proc, stream }; // avoid GC on some browsers
+      requestAnimationFrame(meterLoop);
+      setMode('cal');
+    } catch (err) {
+      msg.textContent = 'Could not start the microphone: ' + (err.message || err.name);
+    }
+  };
+
+  function handle(x) {
+    const base = total;
+    for (let i = 0; i < x.length; i++) ring[(base + i) % ringSize] = x[i];
+    total += x.length;
+    const hop = 128;
+    for (let h = 0; h < x.length; h += hop) {
+      let e = 0, n = 0;
+      for (let i = h; i < Math.min(x.length, h + hop); i++) { e += x[i] * x[i]; n++; }
+      const rms = Math.sqrt(e / n);
+      level = Math.max(level * 0.97, rms);
+      const t = base + h;
+      const quiet = t - lastTrig > REFRACT * sr;
+      if (!pending && quiet && rms > Math.max(floor * sens, 0.004) && t > sr * 0.5) {
+        lastTrig = t;
+        pending = { start: t - Math.round(PRE * sr), end: t + Math.round(POST * sr) };
+      } else if (!pending && quiet) {
+        floor += 0.02 * (Math.min(rms, floor * 3) - floor);
+        floor = Math.max(floor, 1e-5);
+      }
+    }
+    if (pending && total >= pending.end) {
+      const w = new Float32Array(pending.end - pending.start);
+      for (let i = 0; i < w.length; i++) w[i] = ring[(pending.start + i) % ringSize];
+      pending = null;
+      onKnock(w);
+    }
+  }
+
+  function meterLoop() {
+    const db = 20 * Math.log10(Math.max(level, 1e-6));
+    $('lvl').style.width = Math.max(0, Math.min(100, (db + 70) / 70 * 100)) + '%';
+    requestAnimationFrame(meterLoop);
+  }
+
+  // ---------- knock handling ----------
+  function onKnock(w) {
+    const f = extractFeatures(w, sr);
+    lastFeat = f;
+    if (mode === 'cal') {
+      calKnocks.push(f);
+      renderDots();
+      pop('Hollow sample ' + calKnocks.length + '/' + CAL_N, null);
+      if (calKnocks.length >= CAL_N) { cal = calStats(calKnocks); setMode('det'); }
+    } else if (mode === 'det' && cal) {
+      f.score = solidScore(f, cal);
+      f.verdict = verdictFor(f.score);
+      sweep.push(f);
+      $('knockLabel').textContent = 'Knock #' + sweep.length;
+      pop(LABEL[f.verdict], f.verdict);
+      $('scoreTxt').textContent = 'Solid score ' + f.score.toFixed(1) + '  (≥ 2 likely stud, 1–2 maybe)';
+      drawSweep();
+    }
+    drawEnv(f);
+    renderTable(f);
+  }
+
+  function pop(text, verdict) {
+    const v = $('verdict');
+    v.textContent = text;
+    v.style.color = verdict ? css(COLOR[verdict]) : '';
+    v.classList.add('pop'); setTimeout(() => v.classList.remove('pop'), 120);
+    if (verdict === 'stud' && navigator.vibrate) navigator.vibrate(40);
+  }
+
+  // ---------- drawing ----------
+  function prep(cv, w, h) {
+    const d = window.devicePixelRatio || 1;
+    cv.width = w * d; cv.height = h * d; cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    const g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
+    return g;
+  }
+
+  function drawEnv(f) {
+    const cv = $('env'), W = cv.parentElement.clientWidth - 32, H = 140;
+    const g = prep(cv, W, H), L = 150, minDb = -50;
+    const X = i => 28 + i / L * (W - 34), Y = db => 6 + Math.min(1, Math.max(0, db / minDb)) * (H - 24);
+    g.font = '11px system-ui'; g.fillStyle = css('--muted'); g.strokeStyle = css('--line');
+    [0, -20, -40].forEach(db => { g.beginPath(); g.setLineDash(db === -20 ? [4, 4] : []); g.moveTo(28, Y(db)); g.lineTo(W, Y(db)); g.stroke(); g.fillText(db, 2, Y(db) + 4); });
+    g.setLineDash([]);
+    [0, 50, 100, 150].forEach(ms => g.fillText(ms + 'ms', Math.min(X(ms) - 8, W - 34), H - 4));
+    const line = (arr, color, wdt) => {
+      g.strokeStyle = color; g.lineWidth = wdt; g.beginPath();
+      arr.forEach((v, i) => i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))); g.stroke();
+    };
+    if (cal) line(cal.env, css('--muted'), 2);
+    if (f) line(f.env, f.verdict ? css(COLOR[f.verdict]) : css('--accent'), 2.5);
+    g.lineWidth = 1;
+  }
+
+  function drawSweep() {
+    const cv = $('sweep'), H = 170, bw = 14, gap = 4, left = 26;
+    const W = Math.max($('strip').clientWidth, left + sweep.length * (bw + gap) + 10);
+    const g = prep(cv, W, H);
+    const lo = -1, hi = 5, base = H - 20;
+    const Y = s => base - (Math.min(hi, Math.max(lo, s)) - lo) / (hi - lo) * (base - 8);
+    g.font = '11px system-ui'; g.fillStyle = css('--muted');
+    [[1, '--maybe'], [2, '--stud']].forEach(([s, c]) => {
+      g.strokeStyle = css(c); g.setLineDash([4, 4]); g.beginPath(); g.moveTo(left, Y(s)); g.lineTo(W, Y(s)); g.stroke();
+      g.fillText(s, 6, Y(s) + 4);
+    });
+    g.setLineDash([]);
+    sweep.forEach((k, i) => {
+      const x = left + i * (bw + gap), y = Y(k.score);
+      g.fillStyle = css(COLOR[k.verdict]);
+      g.fillRect(x, Math.min(y, base - 3), bw, Math.max(3, base - y));
+      if ((i + 1) % 4 === 0 || i === 0) { g.fillStyle = css('--muted'); g.fillText(i + 1, x, H - 5); }
+    });
+    if (!sweep.length) { g.fillStyle = css('--muted'); g.fillText('Bars appear here as you knock', left, base / 2); }
+    $('strip').scrollLeft = W;
+  }
+
+  function renderTable(f) {
+    let h = '<tr><th>Feature</th><th>This knock</th><th>Hollow avg</th></tr>';
+    for (const ft of FEATURES) h += `<tr><td>${ft.label}</td><td>${ft.fmt(f[ft.key])}</td><td>${cal ? ft.fmt(cal[ft.key].m) : '—'}</td></tr>`;
+    h += `<tr><td>Peak level</td><td>${f.peak.toFixed(3)}</td><td></td></tr>`;
+    $('feat').innerHTML = h;
+  }
+
+  // ---------- controls ----------
+  $('calReset').onclick = () => { calKnocks = []; renderDots(); };
+  $('recalBtn').onclick = () => { calKnocks = []; cal = null; setMode('cal'); };
+  $('undoBtn').onclick = () => { sweep.pop(); drawSweep(); };
+  $('clearBtn').onclick = () => { sweep = []; drawSweep(); };
+  const sensEl = $('sens');
+  const setSens = () => { sens = +sensEl.value; $('sensV').textContent = sens; };
+  sensEl.oninput = setSens; setSens();
+  $('copyBtn').onclick = async () => {
+    const strip = k => { const { env, ...rest } = k; return rest; };
+    const data = { sampleRate: sr, calibration: cal && Object.fromEntries(FEATURES.map(f => [f.key, cal[f.key]])),
+                   calKnocks: calKnocks.map(strip), sweep: sweep.map(strip) };
+    try { await navigator.clipboard.writeText(JSON.stringify(data, null, 1)); $('copyMsg').textContent = 'Copied.'; }
+    catch { $('copyMsg').textContent = 'Clipboard blocked by the browser.'; }
+  };
+  addEventListener('resize', () => { if (mode === 'det') drawSweep(); if (lastFeat) drawEnv(lastFeat); });
+
+  setMode('mic');
+})();
+</script>
+</body>
+</html>
